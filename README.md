@@ -7,6 +7,7 @@ device in the call app and it carries your real microphone plus the sounds.
 ## Features
 
 - Folders as tabs: add a folder and its sounds show up as tiles; changes on disk appear live.
+  Subfolders show up as groups you can open and close (they stay so after a restart).
 - A virtual microphone, "SoundBoars Microphone", that mixes your default microphone (it follows
   changes of the default) with the sounds. Your real microphone is only opened while an app
   records the virtual one. Alternatively (the "Inject into" picker) sounds can be linked straight

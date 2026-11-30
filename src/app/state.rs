@@ -79,17 +79,17 @@ impl AppState {
         !self.search.trim().is_empty()
     }
 
-    /// The tiles to show: the search results across all tabs while searching, else the clips of
-    /// the selected tab's sounds in the tab's order (see [`Self::tab_clips`]).
+    /// The tiles shown: the search results across all tabs while searching, else the clips of the
+    /// selected tab's sounds in the tab's order (see [`Self::tab_clips`]) without those in closed
+    /// subfolders (see [`Self::board`]).
     pub fn visible_clips(&self) -> Vec<ClipId> {
-        if self.is_searching() {
-            return self.search_results();
-        }
-        self.tab_clips()
+        (self.board().into_iter())
+            .flat_map(|group| group.clips)
+            .collect()
     }
 
     /// Clips of all tabs whose shown name or file name contains the search, ignoring case.
-    fn search_results(&self) -> Vec<ClipId> {
+    pub(super) fn search_results(&self) -> Vec<ClipId> {
         let query = self.search.trim().to_lowercase();
         (self.library.sounds())
             .flat_map(|sound| self.clips_of(&sound.path))

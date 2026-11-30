@@ -2,7 +2,7 @@
 //! app, the tabs and per-sound metadata. Every struct uses `#[serde(default)]`, so files written
 //! by older or newer versions load: missing fields get defaults, unknown fields are ignored.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -129,6 +129,10 @@ pub struct TabConfig {
     /// follow in that order. Entries of files that are gone are kept (they may come back).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub order: Vec<ClipKey>,
+    /// The subfolders shown open on the board, relative to [`Self::path`] (with `/` separators);
+    /// the others are collapsed.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub expanded: BTreeSet<String>,
 }
 
 impl TabConfig {
@@ -139,6 +143,7 @@ impl TabConfig {
             path,
             sounds: BTreeMap::new(),
             order: Vec::new(),
+            expanded: BTreeSet::new(),
         }
     }
 

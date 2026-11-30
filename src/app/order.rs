@@ -85,9 +85,13 @@ impl AppState {
         arrange(clips.collect(), order.unwrap_or_default())
     }
 
-    /// Moves the dragged tile right before or `after` the `target` tile of the same tab; returns
-    /// whether the order changed.
+    /// Moves the dragged tile right before or `after` the `target` tile of the same tab and
+    /// folder; returns whether the order changed.
     pub fn move_clip(&mut self, dragged: &ClipId, target: &ClipId, after: bool) -> bool {
+        // Tiles stay in their subfolder's group.
+        if dragged.path.parent() != target.path.parent() {
+            return false;
+        }
         let (Some((tab, dragged)), Some((target_tab, target))) =
             (self.clip_key(dragged), self.clip_key(target))
         else {

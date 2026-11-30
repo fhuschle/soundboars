@@ -477,6 +477,32 @@ fn tabs_switch_the_shown_sounds() {
 }
 
 #[test]
+fn subfolders_open_and_close_and_stay_so() {
+    let setup = Setup::new();
+    let old = setup.folder("Memes").join("Old");
+    fs::create_dir(&old).expect("mkdir");
+    fs::write(old.join("Fanfare.wav"), b"").expect("write");
+    let mut harness = setup.start();
+    assert!(harness.query_by_label(&tile("Fanfare")).is_none(), "closed");
+
+    harness.get_by_label("⏵ Old").click();
+    harness.run();
+    assert!(harness.query_by_label(&tile("Fanfare")).is_some());
+    assert!(setup.config().tabs[0].expanded.contains("Old"), "saved");
+    drop(harness);
+
+    let mut harness = setup.start();
+    assert!(
+        harness.query_by_label(&tile("Fanfare")).is_some(),
+        "still open"
+    );
+    harness.get_by_label("⏷ Old").click();
+    harness.run();
+    assert!(harness.query_by_label(&tile("Fanfare")).is_none());
+    assert!(setup.config().tabs[0].expanded.is_empty());
+}
+
+#[test]
 fn search_filters_tiles_across_all_tabs() {
     let setup = Setup::new();
     let mut harness = setup.start();

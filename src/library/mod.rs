@@ -1,5 +1,6 @@
-//! The sound library: every tab is a folder, and its sounds are the audio files directly inside it
-//! (not in subfolders; a tab is one folder). [`watch`] reports changes to those folders.
+//! The sound library: every tab is a folder, and its sounds are the audio files inside it and its
+//! subfolders (hidden files and folders and symlinked folders are skipped). [`watch`] reports
+//! changes to those folders.
 
 pub mod durations;
 pub mod watch;
@@ -24,19 +25,28 @@ pub struct Sound {
     pub key: String,
     /// The file name without extension.
     pub name: String,
+    /// The subfolder it's in, relative to the tab's folder with `/` separators; empty for files
+    /// directly in the tab's folder.
+    pub folder: String,
 }
 
 impl Sound {
     fn new(dir: &Path, path: PathBuf) -> Self {
-        let key = path
-            .strip_prefix(dir)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .into_owned();
+        let relative = path.strip_prefix(dir).unwrap_or(&path);
+        let key = relative.to_string_lossy().into_owned();
+        let folder = relative
+            .parent()
+            .map(|parent| parent.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let name = path
             .file_stem()
             .map_or_else(|| key.clone(), |stem| stem.to_string_lossy().into_owned());
-        Self { path, key, name }
+        Self {
+            path,
+            key,
+            name,
+            folder,
+        }
     }
 
     /// The file extension in upper case, e.g. `MP3`.
@@ -52,7 +62,8 @@ impl Sound {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Folder {
     pub dir: PathBuf,
-    /// Sorted by name, ignoring case.
+    /// Grouped by subfolder (the tab's folder first, then its subfolders depth-first, see
+    /// [`folder_sort_key`]), each group sorted by name; ignoring case.
     pub sounds: Vec<Sound>,
     /// Why the folder couldn't be read, e.g. because it doesn't exist (anymore).
     pub error: Option<String>,
@@ -77,14 +88,40 @@ impl Folder {
 
 fn list_sounds(dir: &Path) -> std::io::Result<Vec<Sound>> {
     let mut sounds = Vec::new();
-    for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
-        if path.is_file() && is_supported(&path) && !is_hidden(&path) {
-            sounds.push(Sound::new(dir, path));
+    collect_sounds(dir, dir, &mut sounds)?;
+    sounds.sort_by_cached_key(|sound| {
+        let folder = folder_sort_key(&sound.folder);
+        (folder, sound.name.to_lowercase(), sound.key.clone())
+    });
+    Ok(sounds)
+}
+
+/// Adds the sounds in `current` and its subfolders. Symlinked folders aren't followed (they could
+/// loop); a subfolder that can't be read is skipped.
+fn collect_sounds(root: &Path, current: &Path, sounds: &mut Vec<Sound>) -> std::io::Result<()> {
+    for entry in fs::read_dir(current)? {
+        let entry = entry?;
+        let path = entry.path();
+        if is_hidden(&path) {
+            continue;
+        }
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            if let Err(error) = collect_sounds(root, &path, sounds) {
+                tracing::warn!("could not read {}: {error}", path.display());
+            }
+        } else if path.is_file() && is_supported(&path) {
+            sounds.push(Sound::new(root, path));
         }
     }
-    sounds.sort_by_cached_key(|sound| (sound.name.to_lowercase(), sound.key.clone()));
-    Ok(sounds)
+    Ok(())
+}
+
+/// Sorts subfolders depth-first by name, ignoring case: `""` < `"a"` < `"a/b"` < `"B"`.
+pub fn folder_sort_key(folder: &str) -> Vec<String> {
+    (folder.split('/'))
+        .filter(|part| !part.is_empty())
+        .map(str::to_lowercase)
+        .collect()
 }
 
 fn is_hidden(path: &Path) -> bool {
@@ -119,11 +156,11 @@ impl Library {
         }
     }
 
-    /// Rescans the folders affected by a file being added, removed or renamed at `path`: the
-    /// folder containing it, or the folder itself.
+    /// Rescans the folders affected by a file or folder being added, removed or renamed at
+    /// `path`: the tab folders containing it, or the folder itself.
     pub fn changed(&mut self, path: &Path) {
         for folder in &mut self.folders {
-            if folder.dir == path || path.parent() == Some(folder.dir.as_path()) {
+            if path.starts_with(&folder.dir) {
                 *folder = Folder::scan(folder.dir.clone());
             }
         }
@@ -170,16 +207,53 @@ mod tests {
         ] {
             touch(dir.path(), name);
         }
-        fs::create_dir(dir.path().join("sub.wav")).expect("mkdir");
-        touch(&dir.path().join("sub.wav"), "nested.wav");
 
         let folder = Folder::scan(dir.path().to_owned());
 
         assert_eq!(folder.error, None);
         assert_eq!(names(&folder.sounds), ["A", "b", "c"]);
         assert_eq!(folder.sounds[0].key, "A.WAV");
+        assert_eq!(folder.sounds[0].folder, "");
         assert_eq!(folder.sounds[0].path, dir.path().join("A.WAV"));
         assert_eq!(folder.sounds[0].format(), "WAV");
+    }
+
+    #[test]
+    fn subfolders_are_scanned_depth_first() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path();
+        for sub in ["b", "a.wav/deeper", ".hidden", "empty"] {
+            fs::create_dir_all(root.join(sub)).expect("mkdir");
+        }
+        touch(root, "z.wav");
+        touch(&root.join("b"), "in b.mp3");
+        touch(&root.join("a.wav"), "in a.mp3");
+        touch(&root.join("a.wav/deeper"), "deep.ogg");
+        touch(&root.join(".hidden"), "secret.wav");
+        std::os::unix::fs::symlink(root, root.join("loop")).expect("symlink");
+
+        let folder = Folder::scan(root.to_owned());
+
+        assert_eq!(names(&folder.sounds), ["z", "in a", "deep", "in b"]);
+        let keys: Vec<&str> = folder.sounds.iter().map(|s| s.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            [
+                "z.wav",
+                "a.wav/in a.mp3",
+                "a.wav/deeper/deep.ogg",
+                "b/in b.mp3"
+            ]
+        );
+        let folders: Vec<&str> = folder.sounds.iter().map(|s| s.folder.as_str()).collect();
+        assert_eq!(folders, ["", "a.wav", "a.wav/deeper", "b"]);
+    }
+
+    #[test]
+    fn folders_sort_depth_first_ignoring_case() {
+        let mut folders = vec!["B", "a/b", "", "a", "A/c"];
+        folders.sort_by_key(|folder| folder_sort_key(folder));
+        assert_eq!(folders, ["", "a", "a/b", "A/c", "B"]);
     }
 
     #[test]
@@ -219,6 +293,11 @@ mod tests {
         library.changed(&new);
         assert!(library.folders()[0].sounds.is_empty());
         assert_eq!(names(&library.folders()[1].sounds), ["other"]);
+
+        fs::create_dir(a.path().join("sub")).expect("mkdir");
+        let nested = touch(&a.path().join("sub"), "nested.wav");
+        library.changed(&nested);
+        assert_eq!(names(&library.folders()[0].sounds), ["nested"]);
     }
 
     #[test]

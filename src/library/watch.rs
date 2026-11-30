@@ -23,7 +23,7 @@ pub trait FolderWatcher: Send {
     fn poll(&mut self) -> Vec<FolderEvent>;
 }
 
-/// Watches folders (not their subfolders) with `notify` (inotify on Linux).
+/// Watches folders and their subfolders with `notify` (inotify on Linux).
 pub struct NotifyWatcher {
     watcher: RecommendedWatcher,
     events: mpsc::Receiver<FolderEvent>,
@@ -47,7 +47,7 @@ impl NotifyWatcher {
 
 impl FolderWatcher for NotifyWatcher {
     fn watch(&mut self, dir: &Path) -> Result<(), notify::Error> {
-        self.watcher.watch(dir, RecursiveMode::NonRecursive)
+        self.watcher.watch(dir, RecursiveMode::Recursive)
     }
 
     fn unwatch(&mut self, dir: &Path) {

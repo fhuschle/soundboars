@@ -18,7 +18,7 @@ a chosen app's recording stream.
 | Local playback | Separate stream `soundboars-local`, autoconnected to the default sink. Each stream mixes independently over shared decoded `Arc<[f32]>` buffers (no cross-clock mixing). |
 | Hotkeys | `trait HotkeyBackend` with two impls: XDG GlobalShortcuts portal (`ashpd`) and X11 (`global-hotkey`, X11-only; won't fire on Wayland-native focus). Backends report capabilities (e.g. Hyprland's portal ignores `preferred_trigger` → UI shows the Hyprland config bind line instead of a record button). |
 | MIDI | `midir`, MIDI-learn mode, `(port name, channel, note/CC)` mapping, hotplug by polling. |
-| Library | Folder-based: every added folder is a tab, watched with `notify`. Per-sound metadata (name, color, hotkey, MIDI, trim, volume) lives in `config.toml`, keyed by path relative to its tab folder. A file can be on the board several times as **clips** (config only, the file is never copied); renaming never renames the file. |
+| Library | Folder-based: every added folder is a tab (with its subfolders, shown as collapsible groups), watched recursively with `notify`. Per-sound metadata (name, color, hotkey, MIDI, trim, volume) lives in `config.toml`, keyed by path relative to its tab folder. A file can be on the board several times as **clips** (config only, the file is never copied); renaming never renames the file. |
 | Trimming | **Non-destructive**: `start_ms`/`end_ms` stored in config, audio files never modified. Waveform = min/max peaks computed in the background. |
 | URL import | Spawn `yt-dlp -x --audio-format mp3 …` into the chosen tab folder (via a hidden staging folder), parse progress, then open "Edit sound" (trim editor). |
 | Decoding | `symphonia` (no Opus decoder in 0.6!), resample with `rubato` to 48 kHz stereo f32. |
@@ -133,8 +133,11 @@ scripts/in-container.sh scripts/test-headless.sh run cargo run --example play   
   #[serde(flatten)] config }`: more clips of the same file; nested clips and bad ids are dropped
   on load). `tabs[i].order` is the dragged tile order as `ClipKey`s (`"Airhorn.wav"`,
   `"Airhorn.wav#2"`), empty = by name. `$SOUNDBOARS_CONFIG` overrides the path.
-- `library`: tab = one folder, non-recursive, sorted by name; `watch::FolderWatcher` (impl
-  `NotifyWatcher`) reports `FolderEvent::{Listing, Contents}`. `durations::DurationProbe` measures
+- `library`: tab = one folder and its subfolders (hidden entries and symlinked folders skipped),
+  `Sound::folder` = the relative subfolder, sorted depth-first by folder then name
+  (`folder_sort_key`); `Library::changed` rescans every tab containing the path;
+  `watch::FolderWatcher` (impl `NotifyWatcher`) reports `FolderEvent::{Listing, Contents}`.
+  `durations::DurationProbe` measures
   every listed sound once on a background thread (`audio::decode::probe_duration`: container frame
   count, full decode as fallback); tiles show the trimmed length (`SoundConfig::trimmed_length`).
 - `app`: `App` owns `AppState` (pure, unit-tested logic: visible clips, play requests, progress)
@@ -171,6 +174,13 @@ scripts/in-container.sh scripts/test-headless.sh run cargo run --example play   
   mode, so buttons don't change there), brighter labels. Panels use `style::bar_frame` /
   `style::content_frame` (12 px margins). egui 0.37's per-widget `StyleProvider`s need its
   `experimental` feature, so styling stays on `Style`/`Visuals`.
+- Subfolders (`app/folders.rs`): `AppState::board() -> Vec<Group>` groups the tab's arranged clips
+  by subfolder: the tab folder's clips without a header, then each folder (and its ancestors, if
+  they have no sounds of their own) depth-first with a `Header`; closed by default, open ones in
+  `TabConfig::expanded` (relative paths), toggled with `Action::ToggleFolder`. A closed folder hides
+  its clips and subfolders; `visible_clips()` is the flattened board. Search results are grouped in
+  runs of (tab, folder) under non-collapsible headers with the whole path. Tiles are dragged only
+  within their folder (`move_clip` and the board's `can_drop`).
 - Board (`ui/board.rs`): hand-painted 180×90 tiles in equal columns (no `egui::Grid`/`Button`):
   the name centered at the largest of 20/17/14/12 px that fits (≤ 3 rows, then "…"), a dim footer
   with `AppState::length_label` left and `trigger_label` right, the progress bar at the bottom.

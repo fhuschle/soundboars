@@ -5,6 +5,7 @@
 
 mod clips;
 mod colors;
+mod folders;
 mod hotkeys;
 mod midi;
 mod order;
@@ -34,6 +35,7 @@ use crate::library::watch::{FolderEvent, FolderWatcher};
 use crate::midi::{HOTPLUG_POLL, MidiEvent, MidiInput, MidiService, MidiTrigger};
 
 pub use clips::ClipId;
+pub use folders::{Group, Header};
 pub use hotkeys::STOP_ALL_ID;
 pub use midi::{LearnTarget, MidiAction, MidiState};
 pub use rename::{Rename, RenameAction};
@@ -97,6 +99,11 @@ pub enum Action {
     },
     /// Sorts the selected tab's tiles by name again, forgetting their dragged order.
     SortByName,
+    /// Opens or closes a subfolder of a tab on the board (relative to the tab folder).
+    ToggleFolder {
+        tab: usize,
+        folder: String,
+    },
     Editor(EditorAction),
     /// Starts (`true`) or cancels recording the "Stop all" hotkey in the settings.
     RecordStopAllHotkey(bool),
@@ -324,6 +331,9 @@ impl App {
                 after,
             } => self.unsaved |= self.state.move_clip(&dragged, &target, after),
             Action::SortByName => self.unsaved |= self.state.sort_by_name(),
+            Action::ToggleFolder { tab, folder } => {
+                self.unsaved |= self.state.toggle_folder(tab, &folder);
+            }
             Action::Editor(action) => self.editor_action(action),
             Action::Midi(action) => self.midi_action(action),
             Action::OpenUrlImport => {

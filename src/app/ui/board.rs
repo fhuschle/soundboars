@@ -1,21 +1,24 @@
 //! The grid of sound tiles: all the same size, in as many columns as fit. Tiles are painted by
 //! hand (name centered and as large as fits, a small footer with the length and triggers) and can
-//! be dragged onto each other to reorder the tab.
+//! be dragged onto each other to reorder the tab. Subfolders get a header that opens and closes
+//! them, with their tiles indented below it.
 
 use std::sync::Arc;
 use std::time::Instant;
 
 use eframe::egui::{
-    self, Align, Color32, CursorIcon, FontId, Galley, Id, LayerId, Order, Pos2, Rect, Sense,
-    Stroke, StrokeKind, Vec2, WidgetInfo, accesskit::Role, color_picker, text::LayoutJob,
+    self, Align, Color32, CursorIcon, FontId, Galley, Id, LayerId, Order, Pos2, Rect, RichText,
+    Sense, Stroke, StrokeKind, Vec2, WidgetInfo, accesskit::Role, color_picker, text::LayoutJob,
 };
 
 use super::tile_color;
-use crate::app::{Action, AppState, ClipId};
+use crate::app::{Action, AppState, ClipId, Header};
 use crate::color::TileColor;
 
 const TILE: Vec2 = Vec2::new(180.0, 90.0);
 const SPACING: f32 = 8.0;
+/// How far each subfolder level is indented.
+const INDENT: f32 = 20.0;
 const ROUNDING: f32 = 6.0;
 const PADDING: f32 = 8.0;
 /// The name's font sizes, largest first; the first one the name fits in is used.
@@ -28,8 +31,8 @@ const BAR_HEIGHT: f32 = 3.0;
 const BAR_INSET: f32 = 3.0;
 
 pub fn show(ui: &mut egui::Ui, state: &AppState, actions: &mut Vec<Action>) {
-    let clips = state.visible_clips();
-    if clips.is_empty() {
+    let groups = state.board();
+    if groups.is_empty() {
         ui.centered_and_justified(|ui| ui.weak(empty_message(state)));
         return;
     }
@@ -38,14 +41,68 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, actions: &mut Vec<Action>) {
         .auto_shrink(false)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = Vec2::splat(SPACING);
-            for row in clips.chunks(columns(ui.available_width())) {
-                ui.horizontal(|ui| {
-                    for clip in row {
-                        tile(ui, state, clip, now, actions);
+            for group in &groups {
+                let indent = match &group.header {
+                    Some(header) => {
+                        folder_header(ui, header, actions);
+                        indentation(header.depth + 1)
                     }
-                });
+                    None => 0.0,
+                };
+                tiles(ui, state, &group.clips, indent, now, actions);
             }
         });
+}
+
+/// How far a subfolder's header (or its parent's tiles) is indented at `depth`.
+fn indentation(depth: usize) -> f32 {
+    INDENT * depth as f32
+}
+
+/// Starts an indented row: the item spacing after the space makes up the rest.
+fn indent_row(ui: &mut egui::Ui, indent: f32) {
+    if indent > 0.0 {
+        ui.add_space((indent - SPACING).max(0.0));
+    }
+}
+
+/// A subfolder's name; clicking it opens or closes the folder.
+fn folder_header(ui: &mut egui::Ui, header: &Header, actions: &mut Vec<Action>) {
+    ui.horizontal(|ui| {
+        indent_row(ui, indentation(header.depth));
+        if !header.collapsible {
+            ui.label(RichText::new(&header.name).strong());
+            return;
+        }
+        let arrow = if header.expanded { "⏷" } else { "⏵" };
+        let text = RichText::new(format!("{arrow} {}", header.name)).strong();
+        let response = ui.add(egui::Button::new(text).frame(false));
+        if response.clicked() {
+            actions.push(Action::ToggleFolder {
+                tab: header.tab,
+                folder: header.folder.clone(),
+            });
+        }
+    });
+}
+
+/// `clips` in as many columns as fit next to `indent`.
+fn tiles(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    clips: &[ClipId],
+    indent: f32,
+    now: Instant,
+    actions: &mut Vec<Action>,
+) {
+    for row in clips.chunks(columns(ui.available_width() - indent)) {
+        ui.horizontal(|ui| {
+            indent_row(ui, indent);
+            for clip in row {
+                tile(ui, state, clip, now, actions);
+            }
+        });
+    }
 }
 
 /// How many tiles fit next to each other; at least one.
@@ -297,12 +354,12 @@ fn drag_and_drop(
     let pointer = ui.ctx().input(|input| input.pointer.interact_pos());
     let after = pointer.is_some_and(|pointer| pointer.x > response.rect.center().x);
     if let Some(dragged) = response.dnd_hover_payload::<ClipId>()
-        && *dragged != *clip
+        && can_drop(&dragged, clip)
     {
         insertion_marker(ui, response.rect, after);
     }
     if let Some(dragged) = response.dnd_release_payload::<ClipId>()
-        && *dragged != *clip
+        && can_drop(&dragged, clip)
     {
         actions.push(Action::MoveClip {
             dragged: (*dragged).clone(),
@@ -310,6 +367,11 @@ fn drag_and_drop(
             after,
         });
     }
+}
+
+/// Tiles move only within their subfolder's group.
+fn can_drop(dragged: &ClipId, target: &ClipId) -> bool {
+    dragged != target && dragged.path.parent() == target.path.parent()
 }
 
 /// Dims the dragged tile in place and paints a see-through copy of it that follows the pointer.
